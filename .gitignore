@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Videos y capturas temporales
+*.mp4
+*.avi
+*.mkv
+tmp/
+
+# Datasets grandes y pesos intermedios
+dataset*/
+*.zip
+*.pt
+*.onnx
+*.har
+
+# Sistema / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

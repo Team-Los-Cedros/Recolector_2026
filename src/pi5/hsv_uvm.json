@@ -1,0 +1,77 @@
+{
+  "frame": {
+    "ancho": 640,
+    "alto": 360,
+    "sensor": [2304, 1296]
+  },
+  "optica": {
+    "focal_px": 530.5,
+    "cx_centro": 332.0
+  },
+  "roi": {
+    "y_min_frac": 0.25,
+    "y_max_frac": 1.0
+  },
+  "filtros_objeto": {
+    "area_min": 550,
+    "area_max": 28000,
+    "aspect_min": 0.40,
+    "aspect_max": 1.50,
+    "y_boca_garra": 300,
+    "aspect_max_boca": 2.5,
+    "area_zona_min": 32000,
+    "area_zona_min_hailo": 1200,
+    "zona_ancho_min_px": 75,
+    "zona_aspect_min_lejos": 1.8,
+    "area_zona_entrega": 45000
+  },
+  "colores_hsv": {
+    "rojo": [
+      [[0, 135, 70], [8, 255, 255]],
+      [[168, 135, 70], [179, 255, 255]]
+    ],
+    "verde": [
+      [[50, 80, 50], [86, 255, 255]]
+    ],
+    "azul": [
+      [[106, 70, 32], [130, 255, 255]]
+    ],
+    "amarillo": [
+      [[18, 120, 95], [35, 255, 255]]
+    ]
+  },
+  "control": {
+    "garra_cerrada": 90.0,
+    "garra_abierta": 112.0,
+    "vel_busqueda": 66,
+    "vel_aprox": 90,
+    "vel_aprox_fina": 52,
+    "vel_ciego": 42,
+    "vel_entrega": 95,
+    "vel_retroceso": -66,
+    "kp_direccion": 0.18,
+    "kp_zona": 0.14,
+    "angulo_max_deg": 22.0,
+    "angulo_busqueda_deg": 18.0,
+    "y_zona_aprox_inicio": 245,
+    "err_x_zona_lejos_px": 54,
+    "err_x_zona_cerca_px": 34,
+    "y_abrir_frac": 0.91,
+    "boca_y_min": 356,
+    "verif_y_min": 352,
+    "boca_cx_tol_px": 45,
+    "err_x_reencare_px": 22,
+    "t_asentar_garra_s": 0.42,
+    "t_entrar_max_s": 1.4,
+    "t_entrar_zona_s": 0.45,
+    "t_entrega_timeout_s": 25.0,
+    "giro_volver_centro_deg": 135.0,
+    "t_volver_centro_max_s": 3.5,
+    "t_ciego_s": 0.65,
+    "t_retroceso_s": 0.38,
+    "t_reencare_s": 0.50,
+    "t_soltar_retroceso_s": 0.35,
+    "t_confirmar_garra_s": 1.2,
+    "umbral_ausencia_px": 90
+  }
+}
