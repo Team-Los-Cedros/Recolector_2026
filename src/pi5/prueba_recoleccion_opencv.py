@@ -49,9 +49,35 @@ class StreamWeb:
         self._al_detener = al_detener
         self._lock = threading.Condition()
         self._jpeg: bytes | None = None
+        self._estado_json: bytes = b'{"iniciada":false,"transcurrido_s":0.0,"tiempo_max_s":295.0,"estado":"ESPERA","entregados":0,"total":0}'
         self._corriendo = True
         self._srv: ThreadingHTTPServer | None = None
         self._hilo: threading.Thread | None = None
+
+    def actualizar_estado(
+        self,
+        *,
+        iniciada: bool,
+        transcurrido_s: float,
+        tiempo_max_s: float,
+        estado: str,
+        entregados: int,
+        total: int,
+    ) -> None:
+        import json
+
+        payload = json.dumps(
+            {
+                "iniciada": iniciada,
+                "transcurrido_s": round(max(0.0, transcurrido_s), 2),
+                "tiempo_max_s": round(max(0.0, tiempo_max_s), 1),
+                "estado": estado,
+                "entregados": int(entregados),
+                "total": int(total),
+            }
+        ).encode("utf-8")
+        with self._lock:
+            self._estado_json = payload
 
     def publicar(self, frame_bgr):
         ok, buf = cv2.imencode(".jpg", frame_bgr, [cv2.IMWRITE_JPEG_QUALITY, 80])
@@ -99,6 +125,17 @@ class StreamWeb:
                 if self.path.startswith("/stop"):
                     self._responder_stop()
                     return
+                if self.path.startswith("/status"):
+                    with stream._lock:
+                        body = stream._estado_json
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 if self.path == "/stream.mjpg":
                     self.send_response(200)
                     self.send_header(
@@ -131,12 +168,22 @@ class StreamWeb:
                     "<body style='background:#111;color:#eee;font-family:sans-serif;margin:16px'>"
                     "<div style='display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:12px'>"
                     "<h3 style='margin:0'>UVM OpenCV - 4 Colores</h3>"
+                    "<span id='timer' style='background:#1e293b;border:1px solid #334155;border-radius:8px;"
+                    "padding:8px 14px;font-family:monospace;font-size:20px;font-weight:700;color:#38bdf8'>00:00.0</span>"
+                    "<span id='prog' style='font-size:16px;font-weight:700;color:#4ade80'>0/0</span>"
                     "<button id='btnStop' onclick='parar()' style='background:#dc2626;color:#fff;"
                     "border:none;border-radius:8px;padding:12px 24px;font-size:18px;font-weight:700;"
                     "cursor:pointer'>PARADA DE EMERGENCIA (STOP)</button>"
                     "<span id='estadoStop' style='color:#aaa'></span></div>"
                     "<img src='/stream.mjpg' style='max-width:100%;border:1px solid #444;border-radius:6px'/>"
                     "<script>"
+                    "function fmt(s){const m=Math.floor(s/60);const r=(s%60).toFixed(1).padStart(4,'0');"
+                    "return String(m).padStart(2,'0')+':'+r;}"
+                    "async function poll(){try{const d=await (await fetch('/status')).json();"
+                    "document.getElementById('timer').textContent=fmt(d.transcurrido_s||0)+' / '+fmt(d.tiempo_max_s||295);"
+                    "document.getElementById('prog').textContent=(d.entregados||0)+'/'+(d.total||0)+' ('+(d.estado||'')+')';}"
+                    "catch(e){}}"
+                    "setInterval(poll,250);poll();"
                     "async function parar(){const el=document.getElementById('estadoStop');"
                     "el.textContent='Enviando STOP...';try{await fetch('/stop',{method:'POST'});"
                     "el.textContent='DETENIDO';el.style.color='#f87171';}catch(e){el.textContent='Error: '+e;}}"
@@ -203,24 +250,62 @@ def esperar_garra(enlace: EnlaceUVM, objetivo_deg: float, timeout_s: float) -> b
     return False
 
 
+def esta_obstruido(
+    obj: DeteccionColor,
+    todos: list[DeteccionColor],
+    margen_cx_px: int = 65,
+    margen_by_px: int = 8,
+) -> bool:
+    """True si otro carrete esta mas cerca y bloquea el pasillo frontal hacia obj."""
+    for otro in todos:
+        if otro is obj:
+            continue
+        if otro.bottom_y > (obj.bottom_y + margen_by_px) and abs(otro.cx - obj.cx) < margen_cx_px:
+            return True
+    return False
+
+
 def elegir_objetivo(
     objetos: list[DeteccionColor],
     pendientes: list[str],
     evitar: str | None = None,
     cx_centro: float = 320.0,
+    todos_objetos: list[DeteccionColor] | None = None,
+    yaw_actual: float | None = None,
+    offset_mapa_yaw: float | None = None,
 ) -> DeteccionColor | None:
     cands = [d for d in objetos if d.color in pendientes and d.color != evitar]
     if not cands and evitar is None:
         cands = [d for d in objetos if d.color in pendientes]
     if not cands:
         return None
-    return max(cands, key=lambda d: d.bottom_y - 0.55 * abs(d.cx - cx_centro))
+
+    obstaculos = todos_objetos if todos_objetos is not None else objetos
+    libres = [d for d in cands if not esta_obstruido(d, obstaculos)]
+    pool = libres if libres else cands
+
+    def puntaje(d: DeteccionColor) -> float:
+        score = d.bottom_y - 0.55 * abs(d.cx - cx_centro)
+        if yaw_actual is not None and offset_mapa_yaw is not None and d.color in RUMBO_ZONAS:
+            rumbo_agarre = yaw_actual - d.rumbo_deg
+            rumbo_zona = wrap_180(RUMBO_ZONAS[d.color] + offset_mapa_yaw)
+            giro_entrega = abs(wrap_180(rumbo_zona - rumbo_agarre))
+            score -= 0.12 * giro_entrega
+        return score
+
+    return max(pool, key=puntaje)
 
 
-def retroceder_recto(enlace: EnlaceUVM, vel_retro: int, duracion_s: float, activo=lambda: True) -> None:
+def retroceder_recto(
+    enlace: EnlaceUVM,
+    vel_retro: int,
+    duracion_s: float,
+    activo=lambda: True,
+    angulo: float = 0.0,
+) -> None:
     t0 = time.monotonic()
     while activo() and (time.monotonic() - t0) < duracion_s:
-        enlace.enviar(vel_retro, 0.0)
+        enlace.enviar(vel_retro, angulo)
         time.sleep(0.03)
     enlace.detener()
 
@@ -230,9 +315,37 @@ def esta_en_su_zona(det: DeteccionColor, zonas: list[DeteccionColor]) -> bool:
         if z.color != det.color:
             continue
         zx, zy, zw, zh = z.bbox
-        if zx <= det.cx <= (zx + zw) and zy <= det.bottom_y <= (zy + zh + 10):
+        if (zx - 8) <= det.cx <= (zx + zw + 8) and (zy - 8) <= det.bottom_y <= (zy + zh + 12):
             return True
     return False
+
+
+def elegir_mismo_objeto(
+    objetos: list[DeteccionColor],
+    zonas: list[DeteccionColor],
+    color: str | None,
+    ultimo_cx: int,
+    ultimo_by: int,
+    cx_centro: float,
+    excluir_en_zona: bool = True,
+) -> list[DeteccionColor]:
+    """Filtra objetos del color activo fuera de su esquina y prioriza cercania al rastro previo."""
+    if not color:
+        return []
+    cands = [
+        d
+        for d in objetos
+        if d.color == color
+        and (
+            not excluir_en_zona
+            or (d.bottom_y >= 320 and abs(d.cx - cx_centro) <= 70)
+            or not esta_en_su_zona(d, zonas)
+        )
+    ]
+    if len(cands) <= 1:
+        return cands
+    cands.sort(key=lambda d: ((d.cx - ultimo_cx) ** 2 + (d.bottom_y - ultimo_by) ** 2) ** 0.5)
+    return cands
 
 
 def objeto_sigue_en_suelo(
@@ -425,10 +538,12 @@ def ejecutar_recoleccion(args, cfg: dict, colores: tuple[str, ...]):
     signal.signal(signal.SIGTERM, parar)
 
     por_color = max(1, int(getattr(args, "por_color", 4)))
+    tiempo_max = float(getattr(args, "tiempo_max", 295.0))
     restantes_por_color = {c: por_color for c in colores}
     pendientes = list(colores)
     recolectados: list[str] = []
     estado = "BUSCAR"
+    estado_prev = ""
     t_estado = time.monotonic()
     t_sin_ver = time.monotonic()
     color_activo: str | None = None
@@ -437,6 +552,7 @@ def ejecutar_recoleccion(args, cfg: dict, colores: tuple[str, ...]):
     ultimo_by = y_abrir_px
     reencare_dir = 1.0
     intentos_color = 0
+    abortos_negro_color = 0
     t_asentar_inicio: float | None = None
     entrega_fase = "BUSCAR_ZONA"
     t_fase_entrega = 0.0
@@ -446,6 +562,16 @@ def ejecutar_recoleccion(args, cfg: dict, colores: tuple[str, ...]):
     dir_busq_zona = 1.0
     t_piso_confirmado: float | None = None
     offset_mapa_yaw: float | None = None
+    mapa_cal_borde = False
+    mapa_recalibrado_entrega = False
+    muestra_zona_centrada: tuple[float, float, float] | None = None
+    ignorar_imu_entrega = False
+    reintentos_borde_entrega = 0
+    yaw_busqueda_acum = 0.0
+    ultimo_yaw_busqueda: float | None = None
+    paso_centro_barrido = False
+    t_inicio_barrido = time.monotonic()
+    t_inicio_ronda = time.monotonic()
 
     try:
         if not args.auto:
@@ -454,44 +580,119 @@ def ejecutar_recoleccion(args, cfg: dict, colores: tuple[str, ...]):
         else:
             print("[START] Arranque automatico (--auto).")
 
+        t_inicio_ronda = time.monotonic()
         enlace.fijar_cero()
         esperar_garra(enlace, g_cerrada, t_garra)
 
         while corriendo and pendientes:
             ahora = time.monotonic()
+            t_ronda = ahora - t_inicio_ronda
+            if tiempo_max > 0.0 and t_ronda >= tiempo_max:
+                enlace.detener()
+                print(
+                    f"[FINALIZAR] Tiempo maximo de ronda alcanzado ({t_ronda:.1f}s >= {tiempo_max:.0f}s). Parada limpia."
+                )
+                break
+
+            if estado == "BUSCAR" and estado_prev != "BUSCAR":
+                yaw_busqueda_acum = 0.0
+                ultimo_yaw_busqueda = enlace.heading() if enlace.heading_valido() else None
+                paso_centro_barrido = False
+                t_inicio_barrido = ahora
+            estado_prev = estado
+
             frame = cam.capture_array()[:, :, :3]
             objetos, zonas = detector.detectar(frame, colores=tuple(pendientes))
             objetivo = None
             piso_actual = enlace.color_piso()
             en_esquina_visual = any(z.area >= 15000.0 for z in zonas)
-            negro_cam = detector.borde_negro_cerca(frame) if estado == "ENTREGAR" else False
+            negro_cam = (
+                detector.borde_negro_cerca(frame)
+                if (estado == "ENTREGAR" or en_esquina_visual)
+                else False
+            )
 
-            # Auto-orienta el mapa de las 4 esquinas desde CUALQUIER posicion/borde de arranque
-            if offset_mapa_yaw is None and enlace.heading_valido():
-                for z_cal in zonas:
-                    if z_cal.area >= 1800.0 and z_cal.color in RUMBO_ZONAS:
-                        yaw_hacia_z = enlace.heading() - z_cal.rumbo_deg
-                        offset_mapa_yaw = wrap_180(yaw_hacia_z - RUMBO_ZONAS[z_cal.color])
-                        print(
-                            f"[MAPA] Orientacion IMU auto-calibrada via ZONA:{z_cal.color} -> offset={offset_mapa_yaw:+.1f} deg"
-                        )
-                        break
+            # Auto-orienta el mapa de las 4 esquinas al inicio (solo con garra vacia y mirando esquinas lejanas)
+            if (
+                offset_mapa_yaw is None
+                and estado in ("BUSCAR", "APROXIMAR")
+                and enlace.heading_valido()
+            ):
+                piso_inicio_zona = (piso_actual or "").lower()
+                candidatas_cal = [
+                    z_c
+                    for z_c in zonas
+                    if z_c.area >= 1800.0
+                    and z_c.bottom_y < 310
+                    and z_c.color in RUMBO_ZONAS
+                    and z_c.color != piso_inicio_zona
+                ]
+                sin_borde = [
+                    z_c
+                    for z_c in candidatas_cal
+                    if z_c.bbox[0] > 10 and (z_c.bbox[0] + z_c.bbox[2]) < (detector.ancho - 10)
+                ]
+                elegidas_cal = sin_borde if sin_borde else candidatas_cal
+                if elegidas_cal:
+                    z_cal = elegidas_cal[0]
+                    yaw_hacia_z = enlace.heading() - z_cal.rumbo_deg
+                    offset_mapa_yaw = wrap_180(yaw_hacia_z - RUMBO_ZONAS[z_cal.color])
+                    mapa_cal_borde = not bool(sin_borde)
+                    print(
+                        f"[MAPA] Orientacion IMU auto-calibrada via ZONA:{z_cal.color} -> offset={offset_mapa_yaw:+.1f} deg"
+                    )
 
             if estado in ("BUSCAR", "APROXIMAR", "ENTRAR_EN_GARRA") and (
-                piso_actual == "NEGRO" and en_esquina_visual
+                (piso_actual == "NEGRO" or negro_cam) and en_esquina_visual
             ):
+                if estado == "ENTRAR_EN_GARRA" and t_asentar_inicio is not None and piso_actual != "NEGRO":
+                    enlace.detener()
+                    print(
+                        f"[SEGURIDAD] Borde negro en camara con carrete en boca -> CERRAR_GARRA inmediato"
+                    )
+                    estado = "CERRAR_GARRA"
+                    t_estado = time.monotonic()
+                    continue
                 print(
                     f"[SEGURIDAD] Borde negro detectado en {estado} (piso={piso_actual}, cam={negro_cam}) -> retrocediendo"
                 )
-                retroceder_recto(enlace, vel_retro, 0.9, lambda: corriendo)
+                lado_nb = detector.ultimo_lado_negro() if hasattr(detector, "ultimo_lado_negro") else 0
+                ang_nb = -16.0 * lado_nb if lado_nb != 0 else 16.0
+                retroceder_recto(enlace, vel_retro, 0.9, lambda: corriendo, angulo=ang_nb)
                 if estado == "ENTRAR_EN_GARRA":
                     esperar_garra(enlace, g_cerrada, t_garra)
+                if estado in ("APROXIMAR", "ENTRAR_EN_GARRA") and color_activo is not None:
+                    abortos_negro_color += 1
+                    if abortos_negro_color >= 2:
+                        evitar_color = color_activo
+                        abortos_negro_color = 0
+                        print(
+                            f"[SEGURIDAD] {color_activo} bloqueado junto a borde negro (2 veces) -> cambiando a otro color"
+                        )
                 estado = "BUSCAR"
                 t_estado = time.monotonic()
-                t_sin_ver = t_estado
+                t_sin_ver = t_estado - 0.5
                 continue
 
             if estado == "BUSCAR":
+                # Si por accidente quedo un bloque atrapado dentro de la garra, liberarlo antes de buscar otro
+                atrapado_boca = [
+                    d
+                    for d in objetos
+                    if d.bottom_y >= (verif_y_min - 4)
+                    and abs(d.cx - detector.cx_centro) <= 42
+                ]
+                if atrapado_boca:
+                    print(
+                        f"[SEGURIDAD] Bloque {atrapado_boca[0].color} atrapado en garra durante BUSCAR -> soltando y retrocediendo"
+                    )
+                    enlace.detener()
+                    esperar_garra(enlace, g_abierta, t_garra)
+                    retroceder_recto(enlace, vel_retro, t_soltar_retro, lambda: corriendo)
+                    esperar_garra(enlace, g_cerrada, t_garra)
+                    t_sin_ver = time.monotonic()
+                    continue
+
                 objetos_disponibles = [
                     d
                     for d in objetos
@@ -506,6 +707,9 @@ def ejecutar_recoleccion(args, cfg: dict, colores: tuple[str, ...]):
                     pendientes,
                     evitar=evitar_color if len(pendientes) > 1 else None,
                     cx_centro=detector.cx_centro,
+                    todos_objetos=objetos,
+                    yaw_actual=enlace.heading() if enlace.heading_valido() else None,
+                    offset_mapa_yaw=offset_mapa_yaw,
                 )
                 if det is not None:
                     color_activo = det.color
@@ -516,8 +720,40 @@ def ejecutar_recoleccion(args, cfg: dict, colores: tuple[str, ...]):
                     estado = "APROXIMAR"
                     t_estado = ahora
                     objetivo = det
-                    print(f"[FSM] Objetivo encontrado: {color_activo} (by={det.bottom_y})")
+                    print(f"[FSM] Objetivo encontrado: {color_activo} (cx={det.cx}, by={det.bottom_y})")
                 else:
+                    if enlace.heading_valido():
+                        yaw_now = enlace.heading()
+                        if ultimo_yaw_busqueda is not None:
+                            yaw_busqueda_acum += abs(wrap_180(yaw_now - ultimo_yaw_busqueda))
+                        ultimo_yaw_busqueda = yaw_now
+
+                    if yaw_busqueda_acum >= 360.0 and not paso_centro_barrido:
+                        paso_centro_barrido = True
+                        evitar_color = None
+                        print(
+                            f"[BUSCAR] 1er barrido 360 deg sin bloques ({yaw_busqueda_acum:.0f} deg) -> paso corto e inicio 2do barrido"
+                        )
+                        if piso_actual != "NEGRO" and not any(z.bottom_y >= 240 for z in zonas):
+                            t_paso = time.monotonic()
+                            while corriendo and (time.monotonic() - t_paso) < 0.38:
+                                if enlace.color_piso() == "NEGRO":
+                                    break
+                                enlace.enviar(vel_aprox_fina, 0.0)
+                                time.sleep(0.02)
+                            enlace.detener()
+                        ultimo_yaw_busqueda = enlace.heading() if enlace.heading_valido() else None
+                        continue
+
+                    if yaw_busqueda_acum >= 720.0 or (
+                        not enlace.heading_valido() and (ahora - t_inicio_barrido) >= 28.0
+                    ):
+                        enlace.detener()
+                        print(
+                            f"[FINALIZAR] 2 barridos de 360 deg completados ({yaw_busqueda_acum:.0f} deg) sin bloques pendientes visibles. Parada limpia."
+                        )
+                        break
+
                     # Pivote rapido en 3 puntos si no hay detecciones en la vista actual
                     if (ahora - t_sin_ver) > 0.15:
                         ciclo_b = (ahora - t_sin_ver) % 1.4
@@ -531,7 +767,9 @@ def ejecutar_recoleccion(args, cfg: dict, colores: tuple[str, ...]):
                         evitar_color = None
 
             elif estado == "APROXIMAR":
-                candidatos = [d for d in objetos if d.color == color_activo]
+                candidatos = elegir_mismo_objeto(
+                    objetos, zonas, color_activo, ultimo_cx, ultimo_by, detector.cx_centro
+                )
                 if candidatos:
                     det = candidatos[0]
                     objetivo = det
@@ -581,7 +819,12 @@ def ejecutar_recoleccion(args, cfg: dict, colores: tuple[str, ...]):
                         t_sin_ver = ahora
 
             elif estado == "REENCARAR":
-                candidatos = [d for d in objetos if d.color == color_activo]
+                candidatos = elegir_mismo_objeto(
+                    objetos, zonas, color_activo, ultimo_cx, ultimo_by, detector.cx_centro
+                )
+                if candidatos:
+                    ultimo_cx = candidatos[0].cx
+                    ultimo_by = candidatos[0].bottom_y
                 centrado = bool(
                     (ahora - t_estado) >= 0.4
                     and candidatos
@@ -610,7 +853,9 @@ def ejecutar_recoleccion(args, cfg: dict, colores: tuple[str, ...]):
             elif estado == "ENTRAR_EN_GARRA":
                 if t_asentar_inicio is not None:
                     if (ahora - t_asentar_inicio) < t_asentar:
-                        candidatos = [d for d in objetos if d.color == color_activo]
+                        candidatos = elegir_mismo_objeto(
+                            objetos, zonas, color_activo, ultimo_cx, ultimo_by, detector.cx_centro
+                        )
                         if candidatos:
                             ang = max(
                                 -12.0,
@@ -629,7 +874,9 @@ def ejecutar_recoleccion(args, cfg: dict, colores: tuple[str, ...]):
                     estado = "CERRAR_GARRA"
                     t_estado = time.monotonic()
                 else:
-                    candidatos = [d for d in objetos if d.color == color_activo]
+                    candidatos = elegir_mismo_objeto(
+                        objetos, zonas, color_activo, ultimo_cx, ultimo_by, detector.cx_centro
+                    )
                     if candidatos:
                         det = candidatos[0]
                         objetivo = det
@@ -701,7 +948,7 @@ def ejecutar_recoleccion(args, cfg: dict, colores: tuple[str, ...]):
                     enlace.detener()
                     time.sleep(0.03)
                     frame_v = cam.capture_array()[:, :, :3]
-                    objs_v, zonas_v = detector.detectar(frame_v, colores=(color_activo,))
+                    objs_v, zonas_v = detector.detectar(frame_v, colores=COLORES_VALIDOS)
                     en_garra = esta_en_garra(
                         objs_v,
                         color_activo,
@@ -709,11 +956,18 @@ def ejecutar_recoleccion(args, cfg: dict, colores: tuple[str, ...]):
                         boca_y_min=verif_y_min,
                         boca_cx_tol=min(boca_cx_tol, 38),
                     )
+                    intrusos = [
+                        d
+                        for d in objs_v
+                        if d.color != color_activo
+                        and d.bottom_y >= (verif_y_min - 4)
+                        and abs(d.cx - detector.cx_centro) <= min(boca_cx_tol, 40)
+                    ]
                     detalles = ", ".join(
-                        f"(cx={d.cx},by={d.bottom_y},A={int(d.area)})" for d in objs_v
+                        f"{d.color}(cx={d.cx},by={d.bottom_y},A={int(d.area)})" for d in objs_v
                     )
                     print(
-                        f"[FSM] VERIFICAR_AGARRE {color_activo}: en_garra={en_garra} dets=[{detalles}]"
+                        f"[FSM] VERIFICAR_AGARRE {color_activo}: en_garra={en_garra} intrusos={[d.color for d in intrusos]} dets=[{detalles}]"
                     )
                     cv2.imwrite(
                         "/tmp/uvm_verif.jpg",
@@ -726,8 +980,28 @@ def ejecutar_recoleccion(args, cfg: dict, colores: tuple[str, ...]):
                             pendientes=pendientes,
                         ),
                     )
+                    if not en_garra and intrusos:
+                        intr = intrusos[0]
+                        en_su_propia_zona = esta_en_su_zona(intr, zonas_v) or (
+                            enlace.color_piso() == intr.color.upper()
+                        )
+                        if intr.color in pendientes and not en_su_propia_zona:
+                            print(
+                                f"[FSM] Entro {intr.color} en lugar de {color_activo} (fuera de su zona) -> adoptando y entregando {intr.color}"
+                            )
+                            color_activo = intr.color
+                            en_garra = True
+                        else:
+                            print(
+                                f"[SEGURIDAD] Entro bloque intruso {intr.color} (en su zona o ya entregado) -> liberando garra"
+                            )
+                            esperar_garra(enlace, g_abierta, t_garra)
+                            retroceder_recto(enlace, vel_retro, t_soltar_retro, lambda: corriendo)
+                            esperar_garra(enlace, g_cerrada, t_garra)
+
                     if en_garra:
                         print(f"[FSM] AGARRE CONFIRMADO EN BOCA de {color_activo} -> ENTREGAR ({args.entrega})")
+                        abortos_negro_color = 0
                         estado = "ENTREGAR"
                         t_estado = time.monotonic()
                         entrega_fase = "BUSCAR_ZONA"
@@ -735,6 +1009,10 @@ def ejecutar_recoleccion(args, cfg: dict, colores: tuple[str, ...]):
                         t_ultima_zona = 0.0
                         ultima_ang_zona = 0.0
                         t_piso_confirmado = None
+                        mapa_recalibrado_entrega = False
+                        muestra_zona_centrada = None
+                        ignorar_imu_entrega = False
+                        reintentos_borde_entrega = 0
                         if zonas_v:
                             dir_busq_zona = -1.0 if zonas_v[0].cx > detector.cx_centro else 1.0
                         else:
@@ -756,6 +1034,25 @@ def ejecutar_recoleccion(args, cfg: dict, colores: tuple[str, ...]):
             elif estado == "ENTREGAR":
                 if args.entrega == "zona_color":
                     color_obj = color_activo.upper()
+                    entregados_color = max(
+                        0, por_color - restantes_por_color.get(color_activo, por_color)
+                    )
+                    if entregados_color == 0:
+                        t_push_extra = t_entrar_zona
+                        vel_emp_actual = min(vel_entrega, 44)
+                        vel_cerca_zona = min(vel_entrega, 54)
+                        offset_cx_zona = 0
+                    elif entregados_color in (1, 2):
+                        t_push_extra = min(t_entrar_zona, 0.12)
+                        vel_emp_actual = min(vel_entrega, 40)
+                        vel_cerca_zona = min(vel_entrega, 48)
+                        offset_cx_zona = 0
+                    else:
+                        t_push_extra = 0.06
+                        vel_emp_actual = min(vel_entrega, 36)
+                        vel_cerca_zona = min(vel_entrega, 44)
+                        offset_cx_zona = 0
+
                     imu_ok = enlace.heading_valido() and (offset_mapa_yaw is not None)
                     rumbo_obj = (
                         wrap_180(RUMBO_ZONAS.get(color_activo, 0.0) + offset_mapa_yaw)
@@ -763,23 +1060,157 @@ def ejecutar_recoleccion(args, cfg: dict, colores: tuple[str, ...]):
                         else 0.0
                     )
                     err_yaw = wrap_180(rumbo_obj - enlace.heading()) if imu_ok else 0.0
-                    rumbo_compatible = (not imu_ok) or (abs(err_yaw) <= 75.0)
+                    barrido_libre_zona = (
+                        entrega_fase == "BUSCAR_ZONA" and (ahora - t_fase_entrega) >= 3.6
+                    )
+                    if barrido_libre_zona:
+                        ignorar_imu_entrega = True
+                    rumbo_compatible = (
+                        (not imu_ok) or ignorar_imu_entrega or (abs(err_yaw) <= 75.0)
+                    )
                     zonas_c = [
                         z for z in zonas if z.color == color_activo and rumbo_compatible
                     ]
 
+                    # Re-sincronizacion visual si en BUSCAR_ZONA ve de frente una esquina clara y completa
+                    if entrega_fase == "BUSCAR_ZONA" and enlace.heading_valido():
+                        for z_ref in zonas:
+                            if (
+                                z_ref.color in RUMBO_ZONAS
+                                and z_ref.area >= 8500.0
+                                and z_ref.bbox[1] < 240
+                                and z_ref.bottom_y < 310
+                                and z_ref.bbox[0] > 12
+                                and (z_ref.bbox[0] + z_ref.bbox[2]) < (detector.ancho - 12)
+                                and abs(z_ref.rumbo_deg) <= 18.0
+                                and z_ref.color != (piso_actual or "").lower()
+                            ):
+                                off_vis = wrap_180(
+                                    (enlace.heading() - z_ref.rumbo_deg) - RUMBO_ZONAS[z_ref.color]
+                                )
+                                if (
+                                    offset_mapa_yaw is None
+                                    or abs(wrap_180(off_vis - offset_mapa_yaw)) > 28.0
+                                ):
+                                    ant_v = offset_mapa_yaw if offset_mapa_yaw is not None else 0.0
+                                    offset_mapa_yaw = off_vis
+                                    imu_ok = True
+                                    rumbo_obj = wrap_180(
+                                        RUMBO_ZONAS.get(color_activo, 0.0) + offset_mapa_yaw
+                                    )
+                                    err_yaw = wrap_180(rumbo_obj - enlace.heading())
+                                    rumbo_compatible = barrido_libre_zona or (abs(err_yaw) <= 75.0)
+                                    zonas_c = [
+                                        z
+                                        for z in zonas
+                                        if z.color == color_activo and rumbo_compatible
+                                    ]
+                                    print(
+                                        f"[MAPA] Re-sincronizado por vista frontal ZONA:{z_ref.color}: {ant_v:+.1f} -> {offset_mapa_yaw:+.1f} deg"
+                                    )
+                                break
+
+                    otra_zona_enfrente = any(
+                        z.color != color_activo
+                        and z.area >= 6000.0
+                        and abs(z.cx - detector.cx_centro) <= 180
+                        for z in zonas
+                    )
+                    zonas_piso_enfrente = (
+                        [
+                            z
+                            for z in zonas
+                            if z.color == piso_actual.lower() and z.bottom_y >= 230
+                        ]
+                        if piso_actual in COLORES_PISO_VALIDOS
+                        else []
+                    )
+                    entrando_zona_equivocada = bool(
+                        piso_actual in COLORES_PISO_VALIDOS
+                        and piso_actual != color_obj
+                        and not zonas_c
+                        and zonas_piso_enfrente
+                    )
+
+                    if (
+                        zonas_c
+                        and enlace.heading_valido()
+                        and abs(zonas_c[0].rumbo_deg) <= 15.0
+                    ):
+                        muestra_zona_centrada = (
+                            enlace.heading(),
+                            zonas_c[0].rumbo_deg,
+                            ahora,
+                        )
+
+                    def recalibrar_mapa_confirmado() -> None:
+                        nonlocal offset_mapa_yaw, mapa_cal_borde, mapa_recalibrado_entrega
+                        if (
+                            mapa_recalibrado_entrega
+                            or not enlace.heading_valido()
+                            or color_activo not in RUMBO_ZONAS
+                        ):
+                            return
+                        par_yaw_rumbo: tuple[float, float] | None = None
+                        if zonas_c and abs(zonas_c[0].rumbo_deg) <= 15.0:
+                            par_yaw_rumbo = (enlace.heading(), zonas_c[0].rumbo_deg)
+                        elif (
+                            muestra_zona_centrada is not None
+                            and (ahora - muestra_zona_centrada[2]) <= 1.5
+                        ):
+                            par_yaw_rumbo = (
+                                muestra_zona_centrada[0],
+                                muestra_zona_centrada[1],
+                            )
+                        if par_yaw_rumbo is None:
+                            return
+                        yaw_ref, rumbo_z_ref = par_yaw_rumbo
+                        nuevo_off = wrap_180((yaw_ref - rumbo_z_ref) - RUMBO_ZONAS[color_activo])
+                        if offset_mapa_yaw is None:
+                            offset_mapa_yaw = nuevo_off
+                            mapa_cal_borde = False
+                            print(
+                                f"[MAPA] Calibrado en entrega {color_obj}: offset={offset_mapa_yaw:+.1f} deg"
+                            )
+                        else:
+                            alpha = 0.55 if mapa_cal_borde else 0.35
+                            delta_off = wrap_180(nuevo_off - offset_mapa_yaw)
+                            ant_off = offset_mapa_yaw
+                            offset_mapa_yaw = wrap_180(offset_mapa_yaw + alpha * delta_off)
+                            mapa_cal_borde = False
+                            print(
+                                f"[MAPA] Re-calibrado en {color_obj}: offset {ant_off:+.1f} -> {offset_mapa_yaw:+.1f} deg (delta={delta_off:+.1f})"
+                            )
+                        mapa_recalibrado_entrega = True
+
                     if entrega_fase == "BUSCAR_ZONA":
-                        if imu_ok:
+                        tol_cx_z = 55 if reintentos_borde_entrega >= 1 else 115
+                        z_centrada = bool(
+                            zonas_c and abs(zonas_c[0].cx - detector.cx_centro) <= tol_cx_z
+                        )
+                        if zonas_c and not z_centrada:
+                            # Ve la punta de su esquina en un borde: seguir girando hacia ella para centrarla
+                            dir_busq_zona = -1.0 if zonas_c[0].cx > detector.cx_centro else 1.0
+                        elif barrido_libre_zona:
+                            dir_busq_zona = 1.0
+                        elif imu_ok:
                             dir_busq_zona = 1.0 if err_yaw >= 0.0 else -1.0
-                        if zonas_c:
+
+                        if z_centrada:
                             z = zonas_c[0]
                             entrega_fase = "APROX_ZONA"
                             t_fase_entrega = ahora
                             t_ultima_zona = ahora
                             print(
-                                f"[FSM] Zona {color_activo} vista (cx={z.cx}, by={z.bottom_y}, A={int(z.area)}, err_yaw={err_yaw:+.1f}) -> APROX_ZONA"
+                                f"[FSM] Zona {color_activo} centrada (cx={z.cx}, by={z.bottom_y}, A={int(z.area)}, err_yaw={err_yaw:+.1f}) -> APROX_ZONA"
                             )
-                        elif imu_ok and abs(err_yaw) <= 22.0:
+                        elif (
+                            not zonas_c
+                            and not barrido_libre_zona
+                            and imu_ok
+                            and abs(err_yaw) <= 20.0
+                            and not otra_zona_enfrente
+                        ):
                             entrega_fase = "APROX_ZONA"
                             t_fase_entrega = ahora
                             t_ultima_zona = ahora
@@ -811,37 +1242,49 @@ def ejecutar_recoleccion(args, cfg: dict, colores: tuple[str, ...]):
                                 enlace.enviar(-70, -dir_busq_zona * ang_max)
 
                     elif entrega_fase == "APROX_ZONA":
-                        cerca_zona = bool(
-                            zonas_c and zonas_c[0].bottom_y >= int(0.85 * detector.alto)
-                        )
                         if piso_actual == "NEGRO" or negro_cam:
                             enlace.detener()
-                            if piso_actual == color_obj or (
-                                zonas_c and zonas_c[0].area >= 30000.0
-                            ):
+                            if piso_actual == color_obj or t_piso_confirmado is not None:
                                 print(
-                                    f"[SEGURIDAD] Borde negro en zona {color_activo} -> SOLTAR seguro"
+                                    f"[SEGURIDAD] Borde negro tras confirmar {color_obj} -> SOLTAR seguro"
                                 )
                                 entrega_fase = "SOLTAR"
                             else:
+                                lado_n = detector.ultimo_lado_negro() if hasattr(detector, "ultimo_lado_negro") else 0
+                                ang_esc = -16.0 * lado_n
+                                reintentos_borde_entrega += 1
                                 print(
-                                    f"[SEGURIDAD] Borde negro en APROX_ZONA (piso={piso_actual}) -> retrocediendo"
+                                    f"[SEGURIDAD] Borde negro antes de entrar a {color_obj} (piso={piso_actual}, lado={lado_n:+d}) -> retroceder y re-centrar"
                                 )
-                                retroceder_recto(enlace, vel_retro, 0.8, lambda: corriendo)
+                                retroceder_recto(enlace, vel_retro, 0.8, lambda: corriendo, angulo=ang_esc)
                                 entrega_fase = "BUSCAR_ZONA"
                                 t_fase_entrega = time.monotonic()
                         elif piso_actual == color_obj:
-                            entrega_fase = "EMPUJAR_ZONA"
-                            t_fase_entrega = ahora
                             t_piso_confirmado = ahora
+                            recalibrar_mapa_confirmado()
+                            if t_push_extra <= 0.02:
+                                enlace.detener()
+                                entrega_fase = "SOLTAR"
+                            else:
+                                entrega_fase = "EMPUJAR_ZONA"
+                                t_fase_entrega = ahora
+                                enlace.enviar(vel_emp_actual, 0.0)
+                                print(
+                                    f"[FSM] TCS3472 confirmo {color_obj} (#{entregados_color + 1}) -> avanzar {t_push_extra:.2f}s adentro"
+                                )
+                        elif entrando_zona_equivocada:
+                            if (
+                                enlace.heading_valido()
+                                and abs(zonas_piso_enfrente[0].rumbo_deg) <= 22.0
+                            ):
+                                offset_mapa_yaw = wrap_180(
+                                    (enlace.heading() - zonas_piso_enfrente[0].rumbo_deg)
+                                    - RUMBO_ZONAS[piso_actual.lower()]
+                                )
                             print(
-                                f"[FSM] TCS3472 confirmo entrada en {color_obj} -> EMPUJAR_ZONA"
+                                f"[WARN] Entro de frente a zona equivocada ({piso_actual} != {color_obj}) -> retroceder y girar"
                             )
-                        elif cerca_zona and piso_actual in COLORES_PISO_VALIDOS and piso_actual != color_obj:
-                            print(
-                                f"[WARN] Sensor de piso detecto zona equivocada ({piso_actual} != {color_obj}) -> BUSCAR_ZONA"
-                            )
-                            retroceder_recto(enlace, vel_retro, 0.6, lambda: corriendo)
+                            retroceder_recto(enlace, vel_retro, 0.65, lambda: corriendo)
                             entrega_fase = "BUSCAR_ZONA"
                             t_fase_entrega = time.monotonic()
                         elif (
@@ -859,12 +1302,23 @@ def ejecutar_recoleccion(args, cfg: dict, colores: tuple[str, ...]):
                             z = zonas_c[0]
                             t_ultima_zona = ahora
                             dir_busq_zona = -1.0 if z.cx > detector.cx_centro else 1.0
-                            err_x = z.cx - detector.cx_centro
+                            cx_obj_z = z.cx + (offset_cx_zona if z.bbox[2] >= 200 else 0)
+                            err_x = cx_obj_z - detector.cx_centro
                             ang = max(-ang_max, min(ang_max, -kp_zona * err_x))
                             ultima_ang_zona = ang
-                            vel_z = min(vel_entrega, 56) if z.bottom_y >= 260 else vel_entrega
+                            if abs(err_x) > 95:
+                                vel_z = vel_aprox_fina
+                            elif z.bottom_y >= 245:
+                                vel_z = vel_cerca_zona
+                            else:
+                                vel_z = vel_entrega
                             enlace.enviar(vel_z, ang)
-                        elif imu_ok and abs(err_yaw) <= 25.0 and (ahora - t_ultima_zona) < 1.5:
+                        elif (
+                            imu_ok
+                            and abs(err_yaw) <= 25.0
+                            and not otra_zona_enfrente
+                            and (ahora - t_ultima_zona) < 1.5
+                        ):
                             ang = max(-ang_max, min(ang_max, 0.6 * err_yaw))
                             enlace.enviar(vel_aprox_fina, ang)
                         elif (ahora - t_ultima_zona) < 0.5:
@@ -876,41 +1330,58 @@ def ejecutar_recoleccion(args, cfg: dict, colores: tuple[str, ...]):
                     elif entrega_fase == "EMPUJAR_ZONA":
                         if piso_actual == "NEGRO" or negro_cam:
                             enlace.detener()
-                            if t_piso_confirmado is not None or (
-                                zonas_c and zonas_c[0].area >= 30000.0
-                            ):
+                            if piso_actual == color_obj or t_piso_confirmado is not None:
                                 print(
-                                    f"[SEGURIDAD] Borde negro en EMPUJAR_ZONA -> SOLTAR antes de linea negra"
+                                    f"[SEGURIDAD] Borde negro en EMPUJAR_ZONA tras confirmar {color_obj} -> SOLTAR"
                                 )
                                 entrega_fase = "SOLTAR"
                             else:
+                                lado_n = detector.ultimo_lado_negro() if hasattr(detector, "ultimo_lado_negro") else 0
+                                ang_esc = -16.0 * lado_n
+                                reintentos_borde_entrega += 1
                                 print(
-                                    f"[SEGURIDAD] Borde negro sin confirmar zona -> retrocediendo"
+                                    f"[SEGURIDAD] Borde negro lateral sin confirmar {color_obj} (lado={lado_n:+d}) -> retroceder y re-centrar"
                                 )
-                                retroceder_recto(enlace, vel_retro, 0.8, lambda: corriendo)
+                                retroceder_recto(enlace, vel_retro, 0.8, lambda: corriendo, angulo=ang_esc)
                                 entrega_fase = "BUSCAR_ZONA"
                                 t_fase_entrega = time.monotonic()
-                        elif piso_actual in COLORES_PISO_VALIDOS and piso_actual != color_obj:
+                        elif t_piso_confirmado is None and entrando_zona_equivocada:
                             print(
-                                f"[WARN] Abortando suelta: piso={piso_actual} != {color_obj}"
+                                f"[WARN] Abortando suelta: frente a zona equivocada ({piso_actual} != {color_obj})"
                             )
                             retroceder_recto(enlace, vel_retro, 0.6, lambda: corriendo)
                             entrega_fase = "BUSCAR_ZONA"
                             t_fase_entrega = time.monotonic()
-                        elif piso_actual == color_obj:
+                        elif piso_actual == color_obj or t_piso_confirmado is not None:
                             if t_piso_confirmado is None:
                                 t_piso_confirmado = ahora
-                                print(f"[FSM] Sensor de color confirmo piso={piso_actual}!")
-                            enlace.detener()
-                            entrega_fase = "SOLTAR"
-                        elif (ahora - t_fase_entrega) < 6.0:
-                            vel_emp = min(vel_entrega, 48)
-                            if zonas_c:
-                                err_x = zonas_c[0].cx - detector.cx_centro
-                                ang_emp = max(-14.0, min(14.0, -kp_zona * err_x))
-                                enlace.enviar(vel_emp, ang_emp)
+                                recalibrar_mapa_confirmado()
+                                print(
+                                    f"[FSM] Sensor de color confirmo piso={piso_actual} (#{entregados_color + 1}) -> avanzar {t_push_extra:.2f}s adentro"
+                                )
+                            if (ahora - t_piso_confirmado) >= t_push_extra:
+                                enlace.detener()
+                                entrega_fase = "SOLTAR"
                             else:
-                                enlace.enviar(vel_emp, 0.0)
+                                if zonas_c:
+                                    cx_obj_z = zonas_c[0].cx + (
+                                        offset_cx_zona if zonas_c[0].bbox[2] >= 200 else 0
+                                    )
+                                    err_x = cx_obj_z - detector.cx_centro
+                                    ang_emp = max(-10.0, min(10.0, -kp_zona * err_x))
+                                    enlace.enviar(vel_emp_actual, ang_emp)
+                                else:
+                                    enlace.enviar(vel_emp_actual, 0.0)
+                        elif (ahora - t_fase_entrega) < 6.0:
+                            if zonas_c:
+                                cx_obj_z = zonas_c[0].cx + (
+                                    offset_cx_zona if zonas_c[0].bbox[2] >= 200 else 0
+                                )
+                                err_x = cx_obj_z - detector.cx_centro
+                                ang_emp = max(-14.0, min(14.0, -kp_zona * err_x))
+                                enlace.enviar(vel_emp_actual, ang_emp)
+                            else:
+                                enlace.enviar(vel_emp_actual, 0.0)
                         else:
                             print(
                                 f"[WARN] Timeout EMPUJAR_ZONA sin confirmacion TCS3472 (piso={piso_actual}) -> BUSCAR_ZONA"
@@ -935,6 +1406,21 @@ def ejecutar_recoleccion(args, cfg: dict, colores: tuple[str, ...]):
                         )
                         esperar_garra(enlace, g_abierta, t_garra)
                         retroceder_recto(enlace, vel_retro, t_soltar_retro, lambda: corriendo)
+                        # Verifica que el carrete salio de la boca antes de cerrar la garra
+                        time.sleep(0.03)
+                        frame_s = cam.capture_array()[:, :, :3]
+                        objs_s, _ = detector.detectar(frame_s, colores=(color_activo,))
+                        if esta_en_garra(
+                            objs_s,
+                            color_activo,
+                            detector.cx_centro,
+                            boca_y_min=verif_y_min - 8,
+                            boca_cx_tol=min(boca_cx_tol, 42),
+                        ):
+                            print(
+                                f"[WARN] {color_activo} seguia en boca tras soltar -> retroceso extra con garra abierta"
+                            )
+                            retroceder_recto(enlace, vel_retro, 0.35, lambda: corriendo)
                         esperar_garra(enlace, g_cerrada, t_garra)
                         recolectados.append(color_activo)
                         restantes_por_color[color_activo] = max(
@@ -976,8 +1462,32 @@ def ejecutar_recoleccion(args, cfg: dict, colores: tuple[str, ...]):
                 err_centro = wrap_180(rumbo_centro - enlace.heading()) if imu_ok else 0.0
                 dir_vuelta = 1.0 if err_centro >= 0.0 else -1.0
                 dyaw_fallback = abs(enlace.heading() - yaw_inicio_vuelta) if enlace.heading_valido() else 0.0
+
+                # Si ya giro >= 130 deg hacia el diamante y ve un carrete disponible enfrente, enganchar de inmediato
+                ya_miro_diamante = (imu_ok and abs(err_centro) <= 50.0) or (
+                    not imu_ok and dyaw_fallback >= 130.0
+                )
+                det_temprano = None
+                if dt >= 1.5 and ya_miro_diamante:
+                    objs_disp_v = [
+                        d
+                        for d in objetos
+                        if not esta_en_su_zona(d, zonas)
+                        and d.bottom_y <= 305
+                        and abs(d.cx - detector.cx_centro) <= 190
+                    ]
+                    det_temprano = elegir_objetivo(
+                        objs_disp_v,
+                        pendientes,
+                        cx_centro=detector.cx_centro,
+                        todos_objetos=objs_disp_v,
+                        yaw_actual=enlace.heading() if enlace.heading_valido() else None,
+                        offset_mapa_yaw=offset_mapa_yaw,
+                    )
+
                 listo = (
-                    (imu_ok and abs(err_centro) <= 35.0)
+                    det_temprano is not None
+                    or (imu_ok and abs(err_centro) <= 35.0)
                     or (not imu_ok and dyaw_fallback >= giro_volver_deg)
                     or (not enlace.heading_valido() and dt >= 3.2)
                     or dt >= t_volver_max
@@ -988,6 +1498,20 @@ def ejecutar_recoleccion(args, cfg: dict, colores: tuple[str, ...]):
                         enlace.enviar(-70, -dir_vuelta * ang_max)
                     else:
                         enlace.enviar(70, dir_vuelta * ang_max)
+                elif det_temprano is not None:
+                    enlace.detener()
+                    color_activo = det_temprano.color
+                    evitar_color = None
+                    ultimo_cx = det_temprano.cx
+                    ultimo_by = det_temprano.bottom_y
+                    intentos_color = 0
+                    estado = "APROXIMAR"
+                    t_estado = ahora
+                    t_sin_ver = ahora
+                    objetivo = det_temprano
+                    print(
+                        f"[FSM] Vuelta rapida -> objetivo directo {color_activo} (cx={det_temprano.cx}, by={det_temprano.bottom_y}, err_centro={err_centro:+.1f})"
+                    )
                 else:
                     t_av = time.monotonic()
                     while corriendo and (time.monotonic() - t_av) < 0.28:
@@ -1012,12 +1536,36 @@ def ejecutar_recoleccion(args, cfg: dict, colores: tuple[str, ...]):
                 y_abrir_frac=float(ctrl["y_abrir_frac"]),
                 pendientes=pendientes,
             )
+            t_vis = time.monotonic() - t_inicio_ronda
+            mins_v = int(t_vis // 60)
+            secs_v = t_vis % 60.0
+            total_obj = por_color * len(colores)
+            cv2.putText(
+                vis,
+                f"{mins_v:02d}:{secs_v:04.1f} | {len(recolectados)}/{total_obj}",
+                (detector.ancho - 150, 18),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.5,
+                (0, 230, 255),
+                1,
+            )
+            web.actualizar_estado(
+                iniciada=True,
+                transcurrido_s=t_vis,
+                tiempo_max_s=tiempo_max,
+                estado=estado,
+                entregados=len(recolectados),
+                total=total_obj,
+            )
             web.publicar(vis)
             if grabador is not None:
                 grabador.write(vis)
             time.sleep(0.005)
 
-        print(f"[FIN] Recoleccion terminada. Recolectados: {recolectados}")
+        dur_ronda = time.monotonic() - t_inicio_ronda
+        print(
+            f"[FIN] Recoleccion terminada en {dur_ronda:.2f}s ({dur_ronda / 60.0:.2f} min) | Entregados: {len(recolectados)}/{por_color * len(colores)} -> {recolectados}"
+        )
     finally:
         if grabador is not None:
             grabador.release()
@@ -1080,6 +1628,12 @@ def parsear_args():
     parser.add_argument("--sin-bloqueo-ae", action="store_true")
     parser.add_argument("--guardar-muestra", default="")
     parser.add_argument("--grabar", default="", help="Ruta MP4 para grabar el video anotado")
+    parser.add_argument(
+        "--tiempo-max",
+        type=float,
+        default=295.0,
+        help="Tiempo maximo de ronda en segundos antes de parada limpia (0 = sin limite)",
+    )
     parser.add_argument("--segundos", type=float, default=0.0)
     return parser.parse_args()
 

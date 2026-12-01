@@ -1,0 +1,32 @@
+[Unit]
+Description=Robot Recolector UVM 2026 (Hailo-8 + Picamera2 + Pico 2 GP21)
+After=multi-user.target network-online.target
+Conflicts=shutdown.target
+
+[Service]
+Type=simple
+User=pi
+Group=pi
+Environment=PYTHONUNBUFFERED=1
+WorkingDirectory=/home/pi/PR1/src/pi5/recoleccion_uvm
+
+# Espera breve tras el arranque para que enumeren /dev/ttyACM0, IMX708 y Hailo-8
+ExecStartPre=/bin/mkdir -p /home/pi/logs
+ExecStartPre=/bin/sleep 8
+
+# Arranca en modo espera de boton fisico GP21 (LED parpadeando, motores detenidos).
+# Al terminar una ronda de 16 bloques (o 295 s), Restart=always vuelve a armar
+# la espera del boton GP21 para la siguiente corrida sin necesidad de reiniciar.
+ExecStart=/bin/bash -lc 'cd /home/pi/PR1/src/pi5/recoleccion_uvm && exec python3 -u prueba_recoleccion_opencv.py --modo recoleccion --detector hailo --entrega zona_color --por-color 4 --tiempo-max 295 --sin-bloqueo-ae'
+
+Restart=always
+RestartSec=4
+KillSignal=SIGINT
+TimeoutStopSec=15
+SuccessExitStatus=SIGINT SIGTERM
+
+StandardOutput=append:/home/pi/logs/uvm_robot.log
+StandardError=append:/home/pi/logs/uvm_robot.log
+
+[Install]
+WantedBy=multi-user.target

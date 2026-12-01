@@ -34,10 +34,10 @@
       [[50, 80, 50], [86, 255, 255]]
     ],
     "azul": [
-      [[106, 70, 32], [130, 255, 255]]
+      [[100, 48, 32], [132, 255, 255]]
     ],
     "amarillo": [
-      [[18, 120, 95], [35, 255, 255]]
+      [[26, 95, 140], [36, 255, 255]]
     ]
   },
   "control": {
@@ -63,14 +63,14 @@
     "err_x_reencare_px": 22,
     "t_asentar_garra_s": 0.42,
     "t_entrar_max_s": 1.4,
-    "t_entrar_zona_s": 0.45,
+    "t_entrar_zona_s": 0.24,
     "t_entrega_timeout_s": 25.0,
     "giro_volver_centro_deg": 135.0,
     "t_volver_centro_max_s": 3.5,
     "t_ciego_s": 0.65,
     "t_retroceso_s": 0.38,
     "t_reencare_s": 0.50,
-    "t_soltar_retroceso_s": 0.35,
+    "t_soltar_retroceso_s": 0.55,
     "t_confirmar_garra_s": 1.2,
     "umbral_ausencia_px": 90
   }

@@ -69,3 +69,21 @@ Si cambia drásticamente la iluminación del coliseo de competencia:
 1. Etiquetar con contrato de clases `0: objeto_amarillo, 1: objeto_verde, 2: objeto_rojo, 3: objeto_azul`.
 2. Entrenar YOLOv8n (`640x640`, 120 épocas) en Colab y exportar `objetos_v0.onnx`.
 3. Compilar en WSL (`~/hailo_venv`, Hailo DFC `3.34.0`) calibrando con ~256 imágenes reales a `objetos_v0.hef` (`hailo8`, 26 TOPS) y copiar a `src/pi5/red_objetos/objetos_v0.hef`.
+
+## 6. Autoinicio en la Raspberry Pi 5 (`systemd`)
+
+El servicio [`src/pi5/systemd/uvm-robot.service`](../src/pi5/systemd/uvm-robot.service) arranca el robot automáticamente al encender la Pi 5 (esperando el botón físico `GP21` con el LED parpadeando) y se rearma solo al terminar cada ronda:
+
+```bash
+# Instalar y habilitar en la Pi 5
+sudo cp src/pi5/systemd/uvm-robot.service /etc/systemd/system/uvm-robot.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now uvm-robot.service
+
+# Ver estado y log en vivo
+systemctl status uvm-robot.service
+tail -f /home/pi/logs/uvm_robot.log
+
+# Detener temporalmente para pruebas manuales por SSH
+sudo systemctl stop uvm-robot.service
+```

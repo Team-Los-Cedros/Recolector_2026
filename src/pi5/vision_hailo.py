@@ -114,6 +114,9 @@ class DetectorHailo:
                 cx_box = ix1 + w_box // 2
                 bottom_y = iy1 + h_box
                 area_box = float(w_box * h_box)
+                # Descarta detecciones sobre el horizonte del tapete y parches gigantes de zona en piso
+                if bottom_y < max(self.y_min, 100) or area_box > 18000.0:
+                    continue
                 en_boca_centro = bottom_y >= 325 and abs(cx_box - self.cx_centro) <= 75
                 if not en_boca_centro:
                     aspect = w_box / float(max(1, h_box))
@@ -172,6 +175,9 @@ class DetectorHailo:
 
     def borde_negro_cerca(self, frame_bgr: np.ndarray, y_min_borde: int = 275) -> bool:
         return self._opencv.borde_negro_cerca(frame_bgr, y_min_borde=y_min_borde)
+
+    def ultimo_lado_negro(self) -> int:
+        return self._opencv.ultimo_lado_negro()
 
     def anotar_frame(
         self,

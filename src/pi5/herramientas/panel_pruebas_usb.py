@@ -193,6 +193,10 @@ def construir_html(pi_host: str, pi_puerto: int) -> bytes:
                font-size:20px; font-weight:800; letter-spacing:0.5px; cursor:pointer; box-shadow:0 4px 16px rgba(220,38,38,0.45); }}
   .btn-stop:hover {{ background:#b91c1c; }}
   .btn-stop:active {{ transform:scale(0.98); }}
+  .timer-box {{ display:flex; align-items:center; gap:12px; background:#0f172a; border:1px solid #334155;
+                border-radius:10px; padding:10px 18px; }}
+  #timer {{ font-family:ui-monospace,Consolas,monospace; font-size:28px; font-weight:800; color:#38bdf8; letter-spacing:1px; }}
+  #progreso {{ font-size:15px; font-weight:700; color:#4ade80; }}
   .grid {{ display:grid; grid-template-columns:repeat(auto-fit, minmax(420px, 1fr)); gap:16px; }}
   .card {{ background:#181b22; border:1px solid #2a2f3a; border-radius:12px; padding:12px; }}
   .card h3 {{ margin:0 0 10px 0; font-size:15px; color:#cbd5e1; }}
@@ -205,6 +209,10 @@ def construir_html(pi_host: str, pi_puerto: int) -> bytes:
     <div>
       <div style="font-size:18px;font-weight:700;">Supervisi&oacute;n en Tiempo Real &mdash; WRO / UVM</div>
       <div id="estado">Listo. Atajo de emergencia: barra ESPACIO o ESC</div>
+    </div>
+    <div class="timer-box">
+      <div id="timer">00:00.0</div>
+      <div id="progreso">ESPERA</div>
     </div>
     <button class="btn-stop" onclick="emergencia()">&#128721; PARADA DE EMERGENCIA (STOP)</button>
   </div>
@@ -219,6 +227,31 @@ def construir_html(pi_host: str, pi_puerto: int) -> bytes:
     </div>
   </div>
 <script>
+function fmtTiempo(s) {{
+  const m = Math.floor(s / 60);
+  const r = (s % 60).toFixed(1).padStart(4, '0');
+  return String(m).padStart(2, '0') + ':' + r;
+}}
+async function actualizarTimer() {{
+  try {{
+    const r = await fetch('/pi_status', {{ cache: 'no-store' }});
+    if (!r.ok) return;
+    const d = await r.json();
+    const tEl = document.getElementById('timer');
+    const pEl = document.getElementById('progreso');
+    if (d.online) {{
+      tEl.textContent = fmtTiempo(d.transcurrido_s || 0);
+      tEl.style.color = (d.tiempo_max_s && d.transcurrido_s >= d.tiempo_max_s - 20) ? '#f87171' : '#38bdf8';
+      pEl.textContent = d.iniciada
+        ? ((d.entregados || 0) + '/' + (d.total || 0) + ' • ' + (d.estado || ''))
+        : 'ESPERANDO GP21';
+    }} else {{
+      pEl.textContent = 'SIN CORRIDA ACTIVA';
+    }}
+  }} catch (e) {{}}
+}}
+setInterval(actualizarTimer, 250);
+actualizarTimer();
 async function emergencia() {{
   const el = document.getElementById('estado');
   el.textContent = 'ENVIANDO PARADA DE EMERGENCIA...';
@@ -276,6 +309,23 @@ def main():
             self.end_headers()
 
         def do_GET(self):
+            if self.path.startswith("/pi_status"):
+                try:
+                    with urllib.request.urlopen(
+                        f"http://{args.pi_host}:{args.pi_puerto}/status", timeout=0.6
+                    ) as resp:
+                        data = json.loads(resp.read().decode("utf-8", "ignore"))
+                        data["online"] = True
+                except Exception:
+                    data = {"online": False}
+                body = json.dumps(data).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if self.path.startswith("/emergency_stop"):
                 res = disparar_parada_emergencia(args.pi_host, args.pi_puerto)
                 body = json.dumps(res).encode("utf-8")

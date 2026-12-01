@@ -12,6 +12,7 @@ Registro cronológico de los hitos, problemas detectados en pruebas reales, solu
 | **Hito 3 — Turbo v1** | Rampa garra `2°/12 ms`, crucero `58–60%`, bucle ~50 Hz, verificación en giro | `~1 min 28 s` | `~22 s` | `~5 min 50 s` | **4/4** agarres a la primera |
 | **Hito 3 — Turbo v2** | `vel_aprox=74`, `vel_entrega=78`, pivotes `±58`, freno inmediato en TCS3472 | `~1 min 15 s` | `~19 s` | `~5 min 00 s` | **4/4** dos corridas seguidas (`1:15` y `1:18` arrancando a `-92.3°`) |
 | **Hito 3 — Turbo v3** | `vel_aprox=90`, `vel_entrega=95`, pivotes `±70`, `t_asentar=0.42 s`, `negro_cam` solo en `ENTREGAR` | **`1 min 06 s`** | **`16.5 s`** | **`~4 min 20 s`** | **4/4** a la primera, 0 salidas de línea negra |
+| **Hito 4 — Competencia v4–v20** | Re-calibración continua `offset_mapa_yaw` (`TCS3472`), entrega profunda (`+0.24/0.12/0.06 s`), filtro azul/negro, anti-obstrucción, intruso en garra, escape `±16°` + centrado `≤55 px`, calibración HSV `amarillo`/`azul` + `--sin-bloqueo-ae`, cronómetro web/MP4, `GP21` + autoinicio `systemd` | **`1 min 07 s`** (`4/4`) / **`49.0 s`** (`3/3`) | **`15.9–16.4 s`** | **`12/12`** (`4:44`) / **`15/16`** (`4:55`) / **`16/16` (`4:22`, récord)** | **`16/16`** en `262.27 s` (`4 min 22 s`), parada limpia automática, 0 salidas |
 
 ---
 
@@ -48,3 +49,21 @@ Registro cronológico de los hitos, problemas detectados en pruebas reales, solu
 - Verificación de agarre fusionada con el giro inicial hacia la zona destino.
 - Selección inteligente de objetivo (`bottom_y - 0.55 * |cx - cx_centro|`).
 - Grabación directa a MP4 con `--grabar` + conversión H.264 `yuv420p` para compartir por WhatsApp.
+
+### Fase 4 — Hito 4 (Validación multi-bloque 12/16, `GP21` y robustez de competencia)
+- **Resultados verificados en pista**:
+  - **4 bloques (`v5`)**: **`67.72 s`** (`4/4` confirmados por `TCS3472`, incluido `AZUL`, todos metidos `0.24 s` dentro de su triángulo).
+  - **3 bloques con botón físico `GP21` (`v8`)**: **`49.04 s`** (`16.3 s/bloque`, `3/3` a la primera, `offset` convergiendo a `delta = -1.4°`).
+  - **16 bloques con botón `GP21` (`oficial #1`)**: **`13/16` en `295.08 s`** (`verde 4/4`, `rojo 3/4`, `azul 3/4`, `amarillo 3/4`, parada limpia automática por `--tiempo-max 295`, 13/13 confirmados por `TCS3472`). Se detectaron `72.2 s` perdidos en bucles de borde lateral por el desvío `offset_cx_zona = ±26 px` + retroceso recto.
+  - **12 bloques (`3/color`, `v9`, pista aleatorizada sin logos + botón `GP21`)**: **`12/12` (`100 %`) en `284.08 s`** (`4 min 44 s`), **12/12 agarres a la primera**, **12/12 entregas confirmadas por `TCS3472`**, 0 bucles repetidos de borde negro (1 solo escape con giro `±16°` resuelto en `2.5 s`), cruce circular de `offset_mapa_yaw` por `±180°` (`-175.1° -> +178.5° -> +160.4°`) a lo largo de `1,452°` de giro acumulado sin deriva.
+  - **16 bloques (`4/color`, `v17`, botón `GP21` + cronómetro en vivo)**: `14/16` en `295.08 s` (`rojo 4/4`, `verde 4/4`, `amarillo 4/4`, `azul 2/4`), `14/14` confirmados por `TCS3472`, `0` bucles de borde negro, `0` salidas de pista ([ver video](https://team-los-cedros.github.io/Recolector_2026/#v17)).
+  - **16 bloques (`4/color`, `v19`, botón `GP21` + HSV `amarillo`/`azul` recalibrado + `--sin-bloqueo-ae`)**: `15/16` en `295.07 s` (`rojo 4/4`, `verde 4/4`, `amarillo 4/4`, `azul 3/4`), `15/15` confirmados por `TCS3472`, `0` falsos positivos con la losa beige, `0` salidas de pista y parada limpia automática en `295.0 s` ([ver video](https://team-los-cedros.github.io/Recolector_2026/#v19)).
+  - **16 bloques (`4/color`, `v20` con autoinicio `uvm-robot.service` + botón `GP21`)**: **récord `16/16` completado en `262.27 s` (`4 min 22 s`)** — 38 segundos por debajo del límite oficial de 5 minutos, terminación automática limpia tras 2 barridos de `360°` con pista vacía.
+- **Bugs reales resueltos en esta fase**:
+  1. **Vinilo `AZUL` confundido con línea negra en `borde_negro_cerca()` (`vision_opencv.py`)**: excluido azul oscuro (`94 <= H <= 136`, `S >= 50` o `B - R >= 25`), logrando confirmación física `piso=AZUL` del `TCS3472`.
+  2. **Carrete verde en la garra leído como `ZONA:verde` (`vision_opencv.py`)**: `detectar_zonas()` descarta contornos pequeños dentro de la boca de la garra (`y >= 265, w < 190, A < 18000, |cx - cx_centro| <= 95`).
+  3. **Falsos positivos por reflejo solar en piso amarillo y objetos sobre el horizonte (`vision_hailo.py`)**: filtro estricto `bottom_y < max(y_min, 100)` y `area_box > 18000.0` (incluso en boca central).
+  4. **Conflicto al pasar/salir de otra esquina y sueltas prematuras (`prueba_recoleccion_opencv.py`)**: eliminada la suelta sin confirmación física de `TCS3472`; `BUSCAR_ZONA` centra el triángulo (`|cx - cx_centro| <= 145`) antes de acelerar, re-sincroniza el mapa si ve de frente una esquina completa y abre barrido libre tras `3.6 s`; solo retrocede por piso equivocado si entra de frente (`entrando_zona_equivocada`).
+  5. **Bloque intruso en garra y salida limpia (`SOLTAR` / `VERIFICAR_AGARRE`)**: `VERIFICAR_AGARRE` inspecciona los 4 colores (adopta intrusos libres o libera si ya estaban en su esquina); `t_soltar_retroceso_s` subido a `0.55 s` con verificación visual antes de cerrar la garra.
+  6. **Bucle repetido en borde negro lateral**: eliminado `offset_cx_zona = ±26` (siempre apunta al centro del triángulo) y añadido giro de escape `±16°` al retroceder según `ultimo_lado_negro()`.
+  7. **Randomizador interactivo de pista limpia sin logos**: añadido en `src/pi5/herramientas/randomizador_pista.html`.

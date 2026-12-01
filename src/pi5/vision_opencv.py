@@ -177,7 +177,7 @@ class DetectorOpenCV:
     ) -> list[DeteccionColor]:
         """Detecta zonas triangulares de deposito, excluyendo carretes cercanos."""
         hsv_full = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2HSV)
-        y_min_zona = max(self.y_min, int(0.30 * self.alto))
+        y_min_zona = max(self.y_min, int(0.34 * self.alto))
         roi_hsv = hsv_full[y_min_zona : self.y_max, :]
         umbral_area = self.area_zona_min if area_min is None else float(area_min)
 
@@ -204,7 +204,7 @@ class DetectorOpenCV:
                     continue
                 y_global = y + y_min_zona
                 bottom_y = y_global + h
-                if bottom_y < 126:
+                if bottom_y < 142:
                     continue
 
                 es_carrete = False
@@ -226,6 +226,15 @@ class DetectorOpenCV:
 
                 cx = x + w // 2
                 cy = y_global + h // 2
+                # Descarta el propio carrete sujeto en la boca de la garra si Hailo no lo reporta en un frame
+                if (
+                    bottom_y >= 325
+                    and w < 210
+                    and area < 20000.0
+                    and abs(cx - self.cx_centro) <= 105
+                ):
+                    continue
+
                 zonas.append(
                     DeteccionColor(
                         color=color,
@@ -248,12 +257,26 @@ class DetectorOpenCV:
         y_fin = min(self.alto, 330)
         if y_fin <= y_ini:
             return False
-        roi_hsv = cv2.cvtColor(frame_bgr[y_ini:y_fin, :], cv2.COLOR_BGR2HSV)
+        roi_bgr = frame_bgr[y_ini:y_fin, :]
+        roi_hsv = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2HSV)
         mascara = cv2.inRange(
             roi_hsv,
             np.array([0, 0, 0], dtype=np.uint8),
-            np.array([179, 115, 85], dtype=np.uint8),
+            np.array([179, 100, 78], dtype=np.uint8),
         )
+        # Excluye vinilo azul oscuro / cinta brillante sobre zona azul (B >> R, H~94..136)
+        es_azul_hsv = cv2.inRange(
+            roi_hsv,
+            np.array([94, 50, 25], dtype=np.uint8),
+            np.array([136, 255, 255], dtype=np.uint8),
+        )
+        b_ch = roi_bgr[:, :, 0].astype(np.int16)
+        r_ch = roi_bgr[:, :, 2].astype(np.int16)
+        es_azul_bgr = ((b_ch - r_ch) >= 25).astype(np.uint8) * 255
+        mascara = cv2.bitwise_and(
+            mascara, cv2.bitwise_not(cv2.bitwise_or(es_azul_hsv, es_azul_bgr))
+        )
+
         # Excluye la zona central de la boca/garra para no confundir sombras del carrete
         y_boca_rel = max(0, 275 - y_ini)
         cx_i = int(round(self.cx_centro))
@@ -271,10 +294,16 @@ class DetectorOpenCV:
             area = float(cv2.contourArea(cnt))
             if area < 400.0:
                 continue
-            _, _, w, _ = cv2.boundingRect(cnt)
+            x_c, _, w, _ = cv2.boundingRect(cnt)
             if w >= 95:
+                cx_b = x_c + w / 2.0
+                self._ultimo_lado_negro = -1 if cx_b < self.cx_centro else 1
                 return True
+        self._ultimo_lado_negro = 0
         return False
+
+    def ultimo_lado_negro(self) -> int:
+        return getattr(self, "_ultimo_lado_negro", 0)
 
     def anotar_frame(
         self,

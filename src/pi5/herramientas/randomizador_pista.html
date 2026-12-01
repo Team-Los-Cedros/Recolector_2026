@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Randomizador de Pista UVM 2026 (Sin Logos)</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --card: #181b22;
+    --border: #2a2f3a;
+    --text: #f3f4f6;
+    --muted: #94a3b8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 20px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+  }
+  .panel {
+    width: 100%;
+    max-width: 760px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px 20px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .titulo { font-size: 18px; font-weight: 700; }
+  .sub { font-size: 13px; color: var(--muted); }
+  .controles {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  select, button {
+    font: inherit;
+    border-radius: 9px;
+    padding: 9px 14px;
+    border: 1px solid var(--border);
+    background: #232834;
+    color: var(--text);
+    cursor: pointer;
+  }
+  button.primario {
+    background: #2563eb;
+    border-color: #3b82f6;
+    font-weight: 700;
+  }
+  button.primario:hover { background: #1d4ed8; }
+  button:hover { background: #2d3444; }
+  label.chk {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 14px;
+    color: #cbd5e1;
+    cursor: pointer;
+  }
+  .pista-wrap {
+    width: 100%;
+    max-width: 760px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  canvas {
+    width: 100%;
+    max-width: 680px;
+    height: auto;
+    border-radius: 6px;
+    background: #fff;
+    display: block;
+  }
+  .leyenda {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    font-size: 13px;
+    color: var(--muted);
+    justify-content: center;
+  }
+  .dot {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    margin-right: 5px;
+    vertical-align: -1px;
+    border: 1px solid rgba(255,255,255,0.4);
+  }
+</style>
+</head>
+<body>
+  <div class="panel">
+    <div>
+      <div class="titulo">Randomizador de Pista UVM 2026</div>
+      <div class="sub" id="info">Pista limpia sin logos — 12 bloques (3 por color)</div>
+    </div>
+    <div class="controles">
+      <select id="porColor" title="Bloques por color">
+        <option value="1">4 bloques (1/color)</option>
+        <option value="2">8 bloques (2/color)</option>
+        <option value="3" selected>12 bloques (3/color)</option>
+        <option value="4">16 bloques (4/color)</option>
+      </select>
+      <label class="chk">
+        <input type="checkbox" id="chkRobot" checked />
+        Mostrar inicio robot
+      </label>
+      <label class="chk">
+        <input type="checkbox" id="chkGrid" checked />
+        Cuadr&iacute;cula
+      </label>
+      <button class="primario" id="btnRand">Aleatorizar</button>
+      <button id="btnPng">Descargar PNG</button>
+    </div>
+  </div>
+
+  <div class="pista-wrap">
+    <canvas id="cv" width="800" height="800"></canvas>
+    <div class="leyenda">
+      <span><i class="dot" style="background:#e51b24"></i>Rojo (Sup. Izq.)</span>
+      <span><i class="dot" style="background:#1d2b9a"></i>Azul (Sup. Der.)</span>
+      <span><i class="dot" style="background:#009c49"></i>Verde (Inf. Izq.)</span>
+      <span><i class="dot" style="background:#f8eb00"></i>Amarillo (Inf. Der.)</span>
+      <span>&#128310; Flecha = posici&oacute;n y orientaci&oacute;n inicial sugerida del robot</span>
+    </div>
+  </div>
+
+<script>
+const COLORES = [
+  { id: "rojo",     fill: "#e51b24", stroke: "#7f1d1d", letra: "R" },
+  { id: "azul",     fill: "#1d2b9a", stroke: "#172554", letra: "A" },
+  { id: "verde",    fill: "#009c49", stroke: "#064e3b", letra: "V" },
+  { id: "amarillo", fill: "#f8eb00", stroke: "#854d0e", letra: "M" },
+];
+
+const cv = document.getElementById("cv");
+const ctx = cv.getContext("2d");
+const selPorColor = document.getElementById("porColor");
+const chkRobot = document.getElementById("chkRobot");
+const chkGrid = document.getElementById("chkGrid");
+const infoEl = document.getElementById("info");
+
+let estadoActual = { bloques: [], robot: null, seed: 0 };
+
+function dentroDiamante(nx, ny, margen = 0.065) {
+  // Diamante blanco: |nx - 0.5| + |ny - 0.5| <= 0.5 - margen
+  return (Math.abs(nx - 0.5) + Math.abs(ny - 0.5)) <= (0.5 - margen);
+}
+
+function generar() {
+  const porColor = parseInt(selPorColor.value, 10);
+  const total = porColor * 4;
+  const distMin = porColor >= 4 ? 0.105 : 0.125;
+
+  // Posicion de arranque aleatoria del robot (borde o esquina mirando hacia el centro)
+  const inicios = [
+    { nx: 0.50, ny: 0.88, ang: -Math.PI / 2, label: "Borde inferior" },
+    { nx: 0.50, ny: 0.12, ang:  Math.PI / 2, label: "Borde superior" },
+    { nx: 0.12, ny: 0.50, ang:  0,           label: "Borde izquierdo" },
+    { nx: 0.88, ny: 0.50, ang:  Math.PI,     label: "Borde derecho" },
+    { nx: 0.16, ny: 0.16, ang:  Math.PI / 4, label: "Esquina Roja" },
+    { nx: 0.84, ny: 0.16, ang:  3*Math.PI/4, label: "Esquina Azul" },
+    { nx: 0.16, ny: 0.84, ang: -Math.PI / 4, label: "Esquina Verde" },
+    { nx: 0.84, ny: 0.84, ang: -3*Math.PI/4, label: "Esquina Amarilla" },
+  ];
+  const robot = inicios[Math.floor(Math.random() * inicios.length)];
+
+  const bloques = [];
+  for (const col of COLORES) {
+    for (let i = 0; i < porColor; i++) {
+      let puesto = false;
+      for (let intento = 0; intento < 600; intento++) {
+        const nx = 0.08 + Math.random() * 0.84;
+        const ny = 0.08 + Math.random() * 0.84;
+        if (!dentroDiamante(nx, ny, 0.065)) continue;
+        // Evitar encimar sobre el robot al arranque
+        if (chkRobot.checked && Math.hypot(nx - robot.nx, ny - robot.ny) < 0.15) continue;
+        // Separacion minima entre bloques
+        if (bloques.some(b => Math.hypot(nx - b.nx, ny - b.ny) < distMin)) continue;
+        bloques.push({ col, idx: i + 1, nx, ny });
+        puesto = true;
+        break;
+      }
+      if (!puesto) {
+        bloques.push({ col, idx: i + 1, nx: 0.5, ny: 0.5 });
+      }
+    }
+  }
+
+  estadoActual = { bloques, robot, porColor, total };
+  infoEl.textContent = `Pista limpia sin logos — ${total} bloques (${porColor} por color)` +
+    (chkRobot.checked ? ` | Arranque: ${robot.label}` : "");
+  dibujar();
+}
+
+function dibujar() {
+  const S = cv.width;
+  const M = 28; // margen exterior blanco fino
+  const P = S - 2 * M;
+  const mid = M + P / 2;
+
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, S, S);
+
+  // Fondo blanco del tapete
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(M, M, P, P);
+
+  // 4 triangulos de esquina (orden oficial UVM: Rojo TL, Azul TR, Verde BL, Amarillo BR)
+  const tri = (pts, color) => {
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    ctx.lineTo(pts[1][0], pts[1][1]);
+    ctx.lineTo(pts[2][0], pts[2][1]);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+  };
+  tri([[M, M], [mid, M], [M, mid]], "#e51b24");                 // ROJO
+  tri([[mid, M], [M + P, M], [M + P, mid]], "#1d2b9a");         // AZUL
+  tri([[M, mid], [M, M + P], [mid, M + P]], "#009c49");         // VERDE
+  tri([[M + P, mid], [M + P, M + P], [mid, M + P]], "#f8eb00"); // AMARILLO
+
+  // Cuadricula sutil de referencia (cada 10% del tapete) solo dentro del diamante blanco
+  if (chkGrid.checked) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(mid, M);
+    ctx.lineTo(M + P, mid);
+    ctx.lineTo(mid, M + P);
+    ctx.lineTo(M, mid);
+    ctx.closePath();
+    ctx.clip();
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.10)";
+    ctx.lineWidth = 1;
+    for (let k = 1; k < 10; k++) {
+      const pos = M + (P * k) / 10;
+      ctx.beginPath(); ctx.moveTo(pos, M); ctx.lineTo(pos, M + P); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(M, pos); ctx.lineTo(M + P, pos); ctx.stroke();
+    }
+    // Cruz central suave
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.22)";
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath(); ctx.moveTo(mid, M); ctx.lineTo(mid, M + P); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(M, mid); ctx.lineTo(M + P, mid); ctx.stroke();
+    ctx.restore();
+  }
+
+  // Borde negro perimetral oficial
+  ctx.strokeStyle = "#000000";
+  ctx.lineWidth = 10;
+  ctx.strokeRect(M, M, P, P);
+
+  // Dibujar robot inicial si esta activo
+  if (chkRobot.checked && estadoActual.robot) {
+    const r = estadoActual.robot;
+    const rx = M + r.nx * P;
+    const ry = M + r.ny * P;
+    ctx.save();
+    ctx.translate(rx, ry);
+    ctx.rotate(r.ang);
+    ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(-24, -18, 48, 36, 8);
+    ctx.fill();
+    ctx.stroke();
+    // Flecha frontal
+    ctx.fillStyle = "#38bdf8";
+    ctx.beginPath();
+    ctx.moveTo(18, 0);
+    ctx.lineTo(4, -9);
+    ctx.lineTo(4, 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Dibujar bloques
+  const rad = 19;
+  for (const b of estadoActual.bloques) {
+    const x = M + b.nx * P;
+    const y = M + b.ny * P;
+    // Sombra suave
+    ctx.beginPath();
+    ctx.arc(x + 2, y + 3, rad, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(0,0,0,0.22)";
+    ctx.fill();
+    // Circulo principal del carrete
+    ctx.beginPath();
+    ctx.arc(x, y, rad, 0, Math.PI * 2);
+    ctx.fillStyle = b.col.fill;
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = b.col.stroke;
+    ctx.stroke();
+    // Numero/etiqueta
+    ctx.fillStyle = b.col.id === "amarillo" ? "#111827" : "#ffffff";
+    ctx.font = "bold 14px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(b.idx), x, y + 0.5);
+  }
+}
+
+document.getElementById("btnRand").addEventListener("click", generar);
+selPorColor.addEventListener("change", generar);
+chkRobot.addEventListener("change", dibujar);
+chkGrid.addEventListener("change", dibujar);
+document.getElementById("btnPng").addEventListener("click", () => {
+  const a = document.createElement("a");
+  a.download = `pista_uvm_${estadoActual.total}bloques.png`;
+  a.href = cv.toDataURL("image/png");
+  a.click();
+});
+
+generar();
+</script>
+</body>
+</html>

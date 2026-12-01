@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Robot Autónomo UVM 2026 — Galería de Videos e Iteraciones</title>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --card: #161b22;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #58a6ff;
+      --green: #3fb950;
+      --yellow: #d29922;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 28px 20px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    header h1 { margin: 0 0 8px; font-size: 1.8rem; }
+    header p { margin: 0 0 14px; color: var(--muted); }
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--card);
+    }
+    .badge.ok { border-color: var(--green); color: var(--green); }
+    .links a {
+      color: var(--accent);
+      text-decoration: none;
+      margin-right: 16px;
+      font-weight: 500;
+    }
+    .links a:hover { text-decoration: underline; }
+    main {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 24px 20px 60px;
+    }
+    h2 {
+      margin: 28px 0 14px;
+      font-size: 1.3rem;
+      border-left: 4px solid var(--accent);
+      padding-left: 10px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .card:target {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(88, 166, 255, 0.35);
+    }
+    video {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #000;
+      display: block;
+    }
+    .card-body {
+      padding: 14px 16px 16px;
+    }
+    .card-title {
+      margin: 0 0 6px;
+      font-size: 1.05rem;
+      font-weight: 600;
+    }
+    .meta {
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    .desc {
+      margin: 0;
+      font-size: 0.92rem;
+      color: #c9d1d9;
+    }
+    footer {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 20px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.85rem;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Robot Autónomo UVM 2026 — Videos de Iteraciones</h1>
+    <p>Reproducción directa en el navegador (H.264 + <code>faststart</code>, sin necesidad de descargar) de la evolución del robot recolector de 16 carretes — Team Los Cedros.</p>
+    <div class="badges">
+      <span class="badge ok">Récord verificado: 16/16 en 4 min 22 s (262.3 s)</span>
+      <span class="badge">Raspberry Pi 5 + Hailo-8 (YOLOv8n)</span>
+      <span class="badge">Pico 2 + MPU6050 + TCS3472</span>
+    </div>
+    <div class="links">
+      <a href="https://github.com/Team-Los-Cedros/Recolector_2026">Repositorio en GitHub</a>
+      <a href="https://github.com/Team-Los-Cedros/Recolector_2026/blob/main/docs/ITERACIONES.md">Historial de Iteraciones</a>
+      <a href="https://github.com/Team-Los-Cedros/Recolector_2026/blob/main/docs/ARQUITECTURA.md">Arquitectura Técnica</a>
+      <a href="https://github.com/Team-Los-Cedros/Recolector_2026/blob/main/docs/GUIA_USO.md">Guía de Uso</a>
+    </div>
+  </header>
+
+  <main>
+    <h2>Hito 4 — Rondas completas de 16 bloques (4 por color)</h2>
+    <div class="grid">
+      <article class="card" id="v19">
+        <video controls preload="metadata" poster="videos/posters/08_hito4_16bloques_v19_15de16.jpg">
+          <source src="videos/08_hito4_16bloques_v19_15de16.mp4" type="video/mp4" />
+        </video>
+        <div class="card-body">
+          <h3 class="card-title">v19 — 15/16 confirmados (HSV calibrado + AE libre)</h3>
+          <div class="meta">295.07 s (4:55) · 15/15 TCS3472 · 0 salidas · 21.3 MB</div>
+          <p class="desc">Verde 4/4, Amarillo 4/4 (0 falsos positivos en la losa), Rojo 4/4 y Azul 3/4. Justo tras activar el autoinicio con esta misma versión se logró el <strong>16/16 en 4 min 22 s</strong>.</p>
+        </div>
+      </article>
+
+      <article class="card" id="v17">
+        <video controls preload="metadata" poster="videos/posters/07_hito4_16bloques_v17_14de16.jpg">
+          <source src="videos/07_hito4_16bloques_v17_14de16.mp4" type="video/mp4" />
+        </video>
+        <div class="card-body">
+          <h3 class="card-title">v17 — 14/16 confirmados (escape ±16° + cronómetro)</h3>
+          <div class="meta">295.08 s (4:55) · 14/14 TCS3472 · 0 bucles · 34.1 MB</div>
+          <p class="desc">Rojo 4/4, Verde 4/4, Amarillo 4/4, Azul 2/4. Validación de re-calibración continua de <code>offset_mapa_yaw</code> a lo largo de 2,126° de giro acumulado y parada limpia en 295 s.</p>
+        </div>
+      </article>
+
+      <article class="card" id="v13">
+        <video controls preload="metadata" poster="videos/posters/06_hito4_16bloques_v13_11de16.jpg">
+          <source src="videos/06_hito4_16bloques_v13_11de16.mp4" type="video/mp4" />
+        </video>
+        <div class="card-body">
+          <h3 class="card-title">v13 — 11/16 bloques (primeras rondas con 16 carretes)</h3>
+          <div class="meta">295 s · 11/16 entregados · 31.9 MB</div>
+          <p class="desc">Prueba intermedia de densidad completa (16 carretes) que permitió detectar y corregir el filtrado de obstrucciones, intrusos en garra y el borde negro lateral.</p>
+        </div>
+      </article>
+    </div>
+
+    <h2>Hito 3 — Optimización de velocidad (4 bloques, 1 por color)</h2>
+    <div class="grid">
+      <article class="card" id="turbo5">
+        <video controls preload="metadata" poster="videos/posters/05_hito3_turbo5_4de4.jpg">
+          <source src="videos/05_hito3_turbo5_4de4.mp4" type="video/mp4" />
+        </video>
+        <div class="card-body">
+          <h3 class="card-title">Turbo v5 — 4/4 con entrega profunda + TCS3472</h3>
+          <div class="meta">~78 s · 4/4 confirmados · 5.2 MB</div>
+          <p class="desc">Validación del avance extra tras confirmar el color con TCS3472 (incluido <code>AZUL</code>) y retroceso limpio sin arrastrar el carrete.</p>
+        </div>
+      </article>
+
+      <article class="card" id="turbo3">
+        <video controls preload="metadata" poster="videos/posters/04_hito3_turbo3_4de4.jpg">
+          <source src="videos/04_hito3_turbo3_4de4.mp4" type="video/mp4" />
+        </video>
+        <div class="card-body">
+          <h3 class="card-title">Turbo v3 — 4/4 en 1 min 06 s (16.5 s/bloque)</h3>
+          <div class="meta">66 s de corrida · 4/4 a la primera · 6.2 MB</div>
+          <p class="desc"><code>vel_aprox=90</code>, <code>vel_entrega=95</code>, pivotes ±70 y <code>t_asentar=0.42 s</code>. Proyección inicial por debajo de los 5 minutos para 16 bloques.</p>
+        </div>
+      </article>
+
+      <article class="card" id="turbo2">
+        <video controls preload="metadata" poster="videos/posters/03_hito3_turbo2_4de4.jpg">
+          <source src="videos/03_hito3_turbo2_4de4.mp4" type="video/mp4" />
+        </video>
+        <div class="card-body">
+          <h3 class="card-title">Turbo v2 — 4/4 en 1 min 15 s (freno inmediato TCS3472)</h3>
+          <div class="meta">75 s · 4/4 confirmados · 5.5 MB</div>
+          <p class="desc">Subida a <code>vel_aprox=74</code> y <code>vel_entrega=78</code> con freno instantáneo al pisar la esquina correcta.</p>
+        </div>
+      </article>
+
+      <article class="card" id="turbo1">
+        <video controls preload="metadata" poster="videos/posters/02_hito3_turbo1_4de4.jpg">
+          <source src="videos/02_hito3_turbo1_4de4.mp4" type="video/mp4" />
+        </video>
+        <div class="card-body">
+          <h3 class="card-title">Turbo v1 — 4/4 en 1 min 28 s (bucle 50 Hz + rampa garra 4×)</h3>
+          <div class="meta">88 s · 4/4 a la primera · 6.3 MB</div>
+          <p class="desc">Aceleración del bucle principal de 20 Hz a 50 Hz, rampa de garra <code>2°/12 ms</code> y verificación de agarre durante el giro.</p>
+        </div>
+      </article>
+
+      <article class="card" id="rapida">
+        <video controls preload="metadata" poster="videos/posters/01_hito3_rapida_4de4.jpg">
+          <source src="videos/01_hito3_rapida_4de4.mp4" type="video/mp4" />
+        </video>
+        <div class="card-body">
+          <h3 class="card-title">Hito 3 Rápida — Primera corrida fluida 4/4</h3>
+          <div class="meta">4/4 confirmados por TCS3472 · 0 roces · 4.6 MB</div>
+          <p class="desc">Base de navegación autónoma con Hailo-8 + mapa IMU + TCS3472 antes de las optimizaciones de velocidad.</p>
+        </div>
+      </article>
+    </div>
+  </main>
+
+  <footer>
+    Team Los Cedros — Campeonato de Robótica UVM 2026
+  </footer>
+</body>
+</html>
